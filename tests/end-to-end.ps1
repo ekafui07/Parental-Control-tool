@@ -66,6 +66,14 @@ $filterOnly = 'nudity.testcategory.com', 'porn.com', 'pornpics.com', 'redgifs.co
 foreach ($s in $filterOnly) { Check "before: $s resolves" ((Lookup $s) -ne '') }
 
 if ($Part -contains 'Blocking') {
+# A wide sample: tubes, cams, pictures, comics, stories, dating, paid sites, games, forums.
+$sample = 'youjizz.com', 'drtuber.com', 'xhamster.desi', 'xvideos2.com', 'sex.com', 'porn300.com', 'fuq.com', 'porndig.com', 'thumbzilla.com', 'keezmovies.com',
+    'xhamsterlive.com', 'camster.com', 'flirt4free.com', 'jerkmate.com', 'erome.com', 'imagefap.com', 'fapello.com', 'sexstories.com', 'hentaihaven.xxx',
+    'hanime.tv', 'hentai-foundry.com', 'rule34video.com', 'e-hentai.org', 'adultfriendfinder.com', 'ashleymadison.com', 'naughtyamerica.com', 'realitykings.com', 'manyvids.com',
+    'clips4sale.com', 'nutaku.net', 'f95zone.to', 'theporndude.com', 'missav.com', 'javhd.com', 'coomer.su', 'simpcity.su', 'pornzog.com', 'ixxx.com', 'nudevista.com', 'xmoviesforyou.com'
+$live = @($sample | Where-Object { (Lookup $_) -ne '' }) # skip sites that no longer exist
+Check "sample is live: $($live.Count) of $($sample.Count)" ($live.Count -ge 25)
+
 Check 'needs agreement' ((Run $Setup "--install-silent $right") -eq 1)
 Check 'refuses short password' ((Run $Setup "--install-silent $short --user-agrees") -eq 2)
 }
@@ -78,13 +86,8 @@ Check 'reports on' (WaitFor { (Ask 'status').Text -match '^on' }) (Ask 'status')
 if ($Part -contains 'Blocking') {
 foreach ($s in $filterOnly) { $r = Lookup $s; Check "blocked by filter: $s" ($r -eq '') $r }
 foreach ($s in 'pornhub.com', 'www.xvideos.com') { $r = Lookup $s; Check "blocked by list: $s" ($r -eq '') $r }
-# A wide sample: tubes, cams, pictures, comics, stories, dating, paid sites, games, forums.
-$sample = 'youjizz.com', 'drtuber.com', 'xhamster.desi', 'xvideos2.com', 'sex.com', 'porn300.com', 'fuq.com', 'porndig.com', 'thumbzilla.com', 'keezmovies.com',
-    'xhamsterlive.com', 'camster.com', 'flirt4free.com', 'jerkmate.com', 'erome.com', 'imagefap.com', 'fapello.com', 'sexstories.com', 'hentaihaven.xxx',
-    'hanime.tv', 'hentai-foundry.com', 'rule34video.com', 'e-hentai.org', 'adultfriendfinder.com', 'ashleymadison.com', 'naughtyamerica.com', 'realitykings.com', 'manyvids.com',
-    'clips4sale.com', 'nutaku.net', 'f95zone.to', 'theporndude.com', 'missav.com', 'javhd.com', 'coomer.su', 'simpcity.su', 'pornzog.com', 'ixxx.com', 'nudevista.com', 'xmoviesforyou.com'
-$through = @($sample | Where-Object { (Lookup $_) -ne '' })
-Check "blocks all $($sample.Count) of a wide sample" ($through.Count -eq 0) "open: $($through -join ' ')"
+$through = @($live | Where-Object { (Lookup $_) -ne '' })
+Check "blocks all $($live.Count) live sites in a wide sample" ($through.Count -eq 0) "open: $($through -join ' ')"
 foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com', 'www.reddit.com', 'old.reddit.com', 'x.com', 'twitter.com', 'www.youtube.com', 'www.nhs.uk') { Check "still works: $s" ((Lookup $s) -ne '') }
 
 $browsers = @{ Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; Edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" }

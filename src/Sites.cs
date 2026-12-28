@@ -19,7 +19,7 @@ namespace ContentGuard
             "chaturbate.com", "livejasmin.com", "stripchat.com", "cam4.com", "bongacams.com",
             "myfreecams.com", "streamate.com", "camsoda.com", "onlyfans.com", "fansly.com",
             "rule34.xxx", "gelbooru.com", "danbooru.donmai.us", "e621.net", "nhentai.net",
-            "literotica.com", "motherless.com"
+            "literotica.com", "motherless.com", "ashleymadison.com"
         };
 
         static readonly Regex Valid = new Regex(
