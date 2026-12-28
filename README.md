@@ -1,6 +1,8 @@
 # Content Guard
 
-Blocks adult websites on a Windows 11 PC, Home or Pro. One small file, nothing else to install.
+Blocks adult websites on a Windows PC. One small file, nothing else to install.
+
+Works on Windows 11, and on Windows 10 from the May 2019 update (version 1903) onwards. Not for Windows 7 or 8.
 
 ## Install
 
