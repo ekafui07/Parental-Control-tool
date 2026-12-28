@@ -4,6 +4,8 @@ Blocks adult websites on a Windows 11 PC, Home or Pro. One small file, nothing e
 
 ## Install
 
+**[Download ContentGuardSetup.exe](download/ContentGuardSetup.exe)**, then:
+
 1. Open `ContentGuardSetup.exe` and click **Yes** when Windows asks.
 2. Choose a password, tick the agreement box, and click **Install**.
 3. Close and reopen any browser windows.
@@ -60,5 +62,5 @@ dotnet test tests
 dotnet build src -c Release -o out
 ```
 
-Rename `out/ContentGuard.exe` to `ContentGuardSetup.exe`. The setup file and the app are the same program.
+To release a new version, copy `out/ContentGuard.exe` to `download/ContentGuardSetup.exe`. The setup file and the app are the same program.
 `tests/end-to-end.ps1` installs, checks and removes it on a real Windows machine; GitHub runs it on every push.

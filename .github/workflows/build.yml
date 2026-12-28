@@ -24,6 +24,10 @@ jobs:
         include:
           - { os: windows-11-arm, part: Blocking }
           - { os: windows-11-arm, part: Removal }
+          # The exact file people download, on the older Windows 10 generation.
+          - { os: windows-2022, part: Blocking, setup: download/ContentGuardSetup.exe }
+          - { os: windows-2022, part: Lists, setup: download/ContentGuardSetup.exe }
+          - { os: windows-2022, part: Removal, setup: download/ContentGuardSetup.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -32,7 +36,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build src -c Release -o out
-      - run: Copy-Item out/ContentGuard.exe ContentGuardSetup.exe
+      - run: Copy-Item ${{ matrix.setup || 'out/ContentGuard.exe' }} ContentGuardSetup.exe
       - run: tests/end-to-end.ps1 -Setup "$PWD\ContentGuardSetup.exe" -Part ${{ matrix.part }}
         env:
           SCREENSHOTS: ${{ github.workspace }}\screenshots
