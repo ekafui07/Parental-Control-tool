@@ -38,9 +38,9 @@ function Browse($exe, [string[]]$urls) {
     $id = 0
     foreach ($url in $urls) {
         $id++
-        $msg = [Text.Encoding]::UTF8.GetBytes((@{ id = $id; method = 'Page.navigate'; params = @{ url = $url } } | ConvertTo-Json -Compress))
+        $msg = [ArraySegment[byte]][Text.Encoding]::UTF8.GetBytes((@{ id = $id; method = 'Page.navigate'; params = @{ url = $url } } | ConvertTo-Json -Compress))
         $ws.SendAsync($msg, 'Text', $true, $none).Wait()
-        $buffer = [byte[]]::new(65536); $read = $ws.ReceiveAsync($buffer, $none)
+        $buffer = [byte[]]::new(65536); $read = $ws.ReceiveAsync([ArraySegment[byte]]$buffer, $none)
         if (-not $read.Wait(30000)) { throw "$exe did not answer for $url" }
         $reply = [Text.Encoding]::UTF8.GetString($buffer, 0, $read.Result.Count) | ConvertFrom-Json
         [pscustomobject]@{ Url = $url; Error = [string]$reply.result.errorText }

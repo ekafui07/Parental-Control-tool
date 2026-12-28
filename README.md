@@ -1,91 +1,59 @@
-# 🛡️ Parental Control Tool
+# Content Guard
 
-A lightweight, robust Windows-native security application designed to monitor and restrict access to inappropriate online content. It runs silently as a background service, using a multi-layered defense strategy — hosts file management, HTTP proxy interception, browser extension blocking, and process monitoring — optimized for office environments.
+Blocks adult websites on a Windows 11 PC, Home or Pro. One small file, nothing else to install.
 
-## ⚠️ Disclaimer
+## Install
 
-**Legal and Ethical Use:** This software is provided "as-is" and is intended *strictly* for parents or legal guardians monitoring minor children on devices they legally own and control.
+1. Open `ContentGuardSetup.exe` and click **Yes** when Windows asks.
+2. Choose a password, tick the agreement box, and click **Install**.
+3. Close and reopen any browser windows.
 
----
+It starts by itself with Windows. The app window shows whether blocking is really working, by testing it.
 
-## Table of Contents
+The file is not signed with a paid certificate, so Windows may say "Windows protected your PC". Choose
+**More info**, then **Run anyway**. PCs with Smart App Control turned on may refuse to run it.
 
-- [Screenshots](#-screenshots)
-- [Key Features](#-key-features)
-- [Prerequisites](#️-prerequisites)
-- [Installation](#-installation)
-- [Configuration & Usage](#️-configuration--usage)
-- [Uninstallation](#️-uninstallation)
-- [Contributing](#-contributing)
-- [License](#-license)
+## Use
 
----
+- **Also block:** add any site. No password needed.
+- **Always allow:** for a site blocked by mistake. Needs the password.
+- **Remove the app:** Windows Settings > Apps > Installed apps. Needs the password, and puts your previous settings back.
 
-## 📸 Screenshots
+It is meant for people who have agreed to it. A trusted friend can choose and keep the password.
 
-![Active Blocks tab showing monitored domains](assets/active_block_list.png)
+## How it blocks
 
-## 🚀 Key Features
-
-| Feature | Description |
+| Layer | What it does |
 |---|---|
-| Multi-layered blocking | Hardcoded list of 60+ adult, gambling, and violence-related domains, plus 20+ torrent sites, with keyword-based filtering |
-| Video file blocking | Blocks all video formats (`.mp4`, `.mkv`, `.avi`, `.mov`, `.flv`, `.webm`, and 35+ more) via HTTP proxy interception and packet inspection |
-| Hosts file protection | Rewrites the system hosts file every 30 seconds — prevents bypass via manual hosts edits or DNS changes |
-| Browser extension blocking | Disables all extensions in Chrome, Edge, Firefox, Opera, Brave, and Vivaldi; new installs blocked via Group Policy |
-| Bypass prevention | Continuously monitors and terminates VPN, proxy, and specialized browser processes (e.g. Tor, Brave) |
-| Persistent service | Runs as a Windows Service 24/7 — re-enforces hosts file every 30s and HTTP proxy every 60s |
-| Administrative control | Password-protected Management GUI for adding/removing custom blocks and monitoring status |
-| Audit logging | Tracks blocked attempts and bypass activity in the Windows Event Log |
+| Online filter | Windows looks up every website name through [Cloudflare for Families](https://one.one.one.one/family/), which refuses adult sites. |
+| Site list | A built-in list, plus your own, in the Windows hosts file. Works even if the online filter cannot be reached. |
+| Browser settings | Chrome, Edge, Brave and Firefox use the filter instead of their own lookups. Google safe search is locked on in Chrome, Edge and Brave, and Bing's in Edge. The other browsers have Bing image and video search blocked. |
 
-## ⚙️ Prerequisites
+A background service checks every 30 seconds and repairs anything that was changed.
 
-- **OS:** Windows 10 or Windows 11
-- **Framework:** [.NET 8.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-8.0.419-windows-x64-installer) (install the SDK, not just the Runtime)
-- **Permissions:** Administrator privileges are strictly required
+**Privacy:** website names are sent to Cloudflare to be checked. Content Guard keeps no history.
 
-## 📥 Installation
+## What it does not do
 
-1. Clone or download this repository to your local machine
-2. Navigate to the extracted folder
-3. Right-click `INSTALL.bat` and select **Run as Administrator**
-4. Wait for the PowerShell script to build and install the service — green `[OK]` messages indicate success
-5. A "Parental Control" shortcut will automatically appear on your Desktop
+- It does not stop VPNs or the Tor browser.
+- It blocks whole sites, so adult posts on sites like Reddit or X are still reachable unless you add those sites.
+- New adult sites can get through until Cloudflare lists them.
+- Someone with administrator rights on the PC can always force it off.
+- If a network blocks the online filter, only the site list applies until you leave that network. The app says so.
 
-> **Note:** If the installer stops or shows red `[FAILED]` messages, check `install.log` in the root directory. Common causes: missing .NET 8 SDK or antivirus interference.
+## Forgotten password
 
-## 🖥️ Configuration & Usage
+There is no reset. An administrator can delete `C:\ProgramData\ContentGuard`, then run
+`"C:\Program Files\Content Guard\ContentGuard.exe" --uninstall`, which will accept any password.
 
-Once installed, blocking begins immediately.
+## Build and test
 
-1. Open the **Parental Control** app from your Desktop shortcut
-2. Sign in with the admin password (set in the source — see `Program.cs`)
-3. Use the GUI to:
-   - Monitor live protection status (DNS, Proxy, Extensions, VPN blocking)
-   - View recent audit log entries
-   - Add or remove custom domain blocks (requires password)
-   - Force re-enforce all protections
+Needs the .NET 10 SDK, only for developers.
 
-> ⚠️ **Security note:** The admin password is currently hardcoded in the source. If this repo is public, treat that password as compromised — rotate it in the code and avoid committing credentials in plain text going forward (consider an environment variable or a hashed/config-based check instead).
+```
+dotnet test tests
+dotnet build src -c Release -o out
+```
 
-## 🛡️ Uninstallation
-
-1. Navigate to the repository folder
-2. Right-click `UNINSTALL.bat` and select **Run as Administrator**
-3. Confirm any prompts
-
-This removes the background service and all blocking rules.
-
-## 🤝 Contributing
-
-Contributions, issues, and feature requests are welcome!
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for details.
+Rename `out/ContentGuard.exe` to `ContentGuardSetup.exe`. The setup file and the app are the same program.
+`tests/end-to-end.ps1` installs, checks and removes it on a real Windows machine; GitHub runs it on every push.
