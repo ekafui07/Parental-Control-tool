@@ -15,11 +15,16 @@ The file is not signed with a paid certificate, so Windows may say "Windows prot
 
 ## Use
 
-- **Also block:** add any site. No password needed.
-- **Always allow:** for a site blocked by mistake. Needs the password.
-- **Remove the app:** Windows Settings > Apps > Installed apps. Needs the password, and puts your previous settings back.
+The app window shows only whether blocking is on. Changing anything needs the password, under **Manage**:
 
-It is meant for people who have agreed to it. A trusted friend can choose and keep the password.
+- **Also block:** add any site.
+- **Always allow:** for a site blocked by mistake.
+- **Change password.**
+
+To remove the app, use Windows Settings > Apps > Installed apps. That needs the password too, and puts your previous
+settings back.
+
+It is meant for people who know about it and have agreed to it. A trusted person can choose and keep the password.
 
 ## How it blocks
 
@@ -36,7 +41,7 @@ A background service checks every 30 seconds and repairs anything that was chang
 ## What it does not do
 
 - It does not stop VPNs or the Tor browser.
-- It blocks whole sites, so adult posts on sites like Reddit or X are still reachable unless you add those sites.
+- Reddit and X are left open on purpose, so adult posts there are still reachable. The password holder can block them.
 - New adult sites can get through until Cloudflare lists them.
 - Someone with administrator rights on the PC can always force it off.
 - If a network blocks the online filter, only the site list applies until you leave that network. The app says so.

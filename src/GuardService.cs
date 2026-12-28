@@ -122,8 +122,10 @@ namespace ContentGuard
             var site = Sites.Normalize(arg);
             lock (gate)
             {
-                // Making it stricter is open to anyone. Loosening it needs the password.
-                if (command != "block" && !PasswordOk(password)) return (false, "That password is not right.");
+                // Everything except the status needs the password, including seeing the lists.
+                if (!PasswordOk(password)) return (false, "That password is not right.");
+                if (command == "lists")
+                    return (true, string.Join("\n", config.Block.Select(s => "block=" + s).Concat(config.Allow.Select(s => "allow=" + s))));
                 if (command == "password")
                 {
                     if (arg.Length < Password.MinLength) return (false, "Use at least " + Password.MinLength + " characters.");
@@ -159,15 +161,11 @@ namespace ContentGuard
         string Status()
         {
             string state;
-            string[] lists;
-            lock (gate)
-            {
-                state = lastError != "" ? "error" : failures >= FailuresBeforePause ? "paused" : "";
-                lists = config.Block.Select(s => "block=" + s).Concat(config.Allow.Select(s => "allow=" + s)).ToArray();
-            }
-            if (state != "error" && Lookup("example.com") != true) state = "offline";
-            else if (state == "") state = Lookup(TestSite) == true ? "notworking" : "on";
-            return string.Join("\n", new[] { "state=" + state }.Concat(lists));
+            lock (gate) state = lastError != "" ? "error" : failures >= FailuresBeforePause ? "paused" : "";
+            if (state == "error") return state;
+            if (Lookup("example.com") != true) return "offline";
+            if (state == "paused") return state;
+            return Lookup(TestSite) == true ? "notworking" : "on";
         }
 
         /// <summary>Looks a site up the way browsers do. True if it leads anywhere real.</summary>

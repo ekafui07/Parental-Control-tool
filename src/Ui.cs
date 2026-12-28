@@ -96,7 +96,7 @@ namespace ContentGuard
                 Controls.AddRange(new Control[]
                 {
                     Ui.Text("Type it again:", 290, 186, 250, 24), again, agree,
-                    Ui.Text("Needed to allow a site or remove the app. A trusted person can choose and keep it.", 24, 246, 520, 26),
+                    Ui.Text("Needed to change anything or remove the app. A trusted person can choose and keep it.", 24, 246, 520, 26),
                 });
         }
 
@@ -134,84 +134,46 @@ namespace ContentGuard
         }
     }
 
+    /// <summary>What everyone sees: whether blocking is on, and nothing to change.</summary>
     sealed class MainForm : Form
     {
-        readonly Panel banner = new Panel { Location = new Point(0, 0), Size = new Size(640, 104), BackColor = Color.DimGray };
-        readonly Label headline = Ui.Text("Checking...", 22, 16, 596, 36, Ui.Title);
-        readonly Label detail = Ui.Text("", 24, 56, 596, 44);
-        readonly ListBox blocked, allowed;
+        readonly Panel banner = new Panel { Location = new Point(0, 0), Size = new Size(560, 124), BackColor = Color.DimGray };
+        readonly Label headline = Ui.Text("Checking...", 22, 18, 516, 36, Ui.Title);
+        readonly Label detail = Ui.Text("", 24, 60, 516, 60);
         readonly Timer timer = new Timer { Interval = 15000 };
 
         public MainForm()
         {
-            Ui.Style(this, 640, 470);
+            Ui.Style(this, 560, 184);
             headline.ForeColor = detail.ForeColor = Color.White;
             banner.Controls.AddRange(new Control[] { headline, detail });
-            Controls.Add(banner);
-            blocked = AddList("Also block", 24, "block", "unblock", false);
-            allowed = AddList("Always allow", 332, "allow", "disallow", true);
-            Controls.Add(Ui.Button("Change password", 24, 422, 150, ChangePassword));
-            Controls.Add(Ui.Text("To remove: Windows Settings > Apps > Installed apps", 196, 427, 430, 24));
+            Controls.AddRange(new Control[]
+            {
+                banner,
+                Ui.Text("Only the person who holds the password can change this.", 24, 145, 390, 24),
+                Ui.Button("Manage...", 436, 138, 100, Manage),
+            });
             timer.Tick += (s, e) => Reload();
             Shown += (s, e) => { timer.Start(); Reload(); };
             FormClosed += (s, e) => timer.Dispose();
         }
 
-        ListBox AddList(string title, int x, string add, string remove, bool addNeedsPassword)
+        async void Manage(object sender, EventArgs e)
         {
-            var list = new ListBox { Location = new Point(x, 148), Size = new Size(284, 180), IntegralHeight = false, AccessibleName = title };
-            var box = new TextBox { Location = new Point(x, 338), Width = 194, AccessibleName = title + ": website" };
-            var addButton = Ui.Button("Add", x + 202, 335, 82, async (s, e) =>
-            {
-                if (box.Text.Trim() == "") { box.Focus(); return; }
-                if (await Change(add, box.Text, addNeedsPassword)) box.Clear();
-            });
-            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; addButton.PerformClick(); } };
-            Controls.AddRange(new Control[]
-            {
-                Ui.Text(title, x, 120, 284, 24, new Font("Segoe UI Semibold", 10.5f)), list, box, addButton,
-                Ui.Button("Remove selected", x, 374, 140, async (s, e) =>
-                {
-                    if (list.SelectedItem != null) await Change(remove, (string)list.SelectedItem, true);
-                }),
-            });
-            return list;
-        }
-
-        async Task<bool> Change(string command, string arg, bool needsPassword)
-        {
-            var password = "";
-            if (needsPassword && (password = PasswordPrompt.Ask(this, "Enter the password:")) == null) return false;
+            var password = PasswordPrompt.Ask(this, "Enter the password:");
+            if (password == null) return;
             Enabled = false;
-            var reply = await Task.Run(() => GuardClient.Send(command, password, arg));
+            var reply = await Task.Run(() => GuardClient.Send("lists", password));
             Enabled = true;
-            if (!reply.Ok) Ui.Warn(this, reply.Text);
-            Reload();
-            return reply.Ok;
-        }
-
-        async void ChangePassword(object sender, EventArgs e)
-        {
-            var current = PasswordPrompt.Ask(this, "Current password:");
-            if (current == null) return;
-            var next = PasswordPrompt.Ask(this, "New password (at least " + Password.MinLength + " characters):");
-            if (next == null) return;
-            var again = PasswordPrompt.Ask(this, "New password again:");
-            if (again == null) return;
-            if (next != again) { Ui.Warn(this, "The two new passwords do not match."); return; }
-            Enabled = false;
-            var reply = await Task.Run(() => GuardClient.Send("password", current, next));
-            Enabled = true;
-            if (reply.Ok) MessageBox.Show(this, "Password changed.", "Content Guard");
-            else Ui.Warn(this, reply.Text);
+            if (!reply.Ok) { Ui.Warn(this, reply.Text); return; }
+            using (var f = new ManageForm(password, reply.Text)) f.ShowDialog(this);
         }
 
         async void Reload()
         {
             var reply = await Task.Run(() => GuardClient.Send("status"));
             if (IsDisposed) return;
-            var lines = reply.Ok ? reply.Text.Split('\n') : new[] { "state=stopped" };
-            switch (lines[0].Substring(6))
+            switch (reply.Ok ? reply.Text : "stopped")
             {
                 case "on":
                     Show(Color.FromArgb(22, 101, 52), "Adult websites are blocked", "Checked just now by testing the filter on this PC.");
@@ -221,21 +183,19 @@ namespace ContentGuard
                     break;
                 case "paused":
                     Show(Color.FromArgb(146, 64, 14), "Partly protected on this network",
-                        "This network does not let the online filter through. Only the built-in list and your own list are blocked. It retries every 30 seconds.");
+                        "This network does not let the online filter through, so only the site list is blocked. It retries every 30 seconds.");
                     break;
                 case "notworking":
                     Show(Color.FromArgb(153, 27, 27), "The filter is not working",
-                        "Something on this PC, such as a VPN or company settings, is going around it. Only the built-in list and your own list are blocked.");
+                        "Something on this PC, such as a VPN or company settings, is going around it. Only the site list is blocked.");
                     break;
                 case "error":
                     Show(Color.FromArgb(153, 27, 27), "Protection could not be applied", "Restart the PC. If this stays, run the setup file again.");
                     break;
                 default:
                     Show(Color.FromArgb(153, 27, 27), "Content Guard is not running", "Restart the PC. If this stays, run the setup file again.");
-                    return;
+                    break;
             }
-            Fill(blocked, lines, "block=");
-            Fill(allowed, lines, "allow=");
         }
 
         void Show(Color color, string head, string text)
@@ -244,13 +204,81 @@ namespace ContentGuard
             headline.Text = head;
             detail.Text = text;
         }
+    }
 
-        static void Fill(ListBox list, string[] lines, string prefix)
+    /// <summary>For the password holder only. The service checks the password again on every change.</summary>
+    sealed class ManageForm : Form
+    {
+        readonly ListBox blocked, allowed;
+        string password;
+
+        public ManageForm(string password, string lists)
         {
-            var items = lines.Where(l => l.StartsWith(prefix)).Select(l => l.Substring(prefix.Length)).ToArray();
-            if (items.SequenceEqual(list.Items.Cast<string>())) return;
-            list.Items.Clear();
-            list.Items.AddRange(items);
+            this.password = password;
+            Ui.Style(this, 640, 376);
+            Text = "Content Guard - Manage";
+            blocked = AddList("Also block", 24, "block", "unblock");
+            allowed = AddList("Always allow", 332, "allow", "disallow");
+            Controls.Add(Ui.Button("Change password", 24, 326, 150, ChangePassword));
+            Controls.Add(Ui.Text("To remove: Windows Settings > Apps > Installed apps", 196, 331, 430, 24));
+            Fill(lists);
+        }
+
+        ListBox AddList(string title, int x, string add, string remove)
+        {
+            var list = new ListBox { Location = new Point(x, 48), Size = new Size(284, 180), IntegralHeight = false, AccessibleName = title };
+            var box = new TextBox { Location = new Point(x, 238), Width = 194, AccessibleName = title + ": website" };
+            var addButton = Ui.Button("Add", x + 202, 235, 82, async (s, e) =>
+            {
+                if (box.Text.Trim() == "") { box.Focus(); return; }
+                if (await Change(add, box.Text)) box.Clear();
+            });
+            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; addButton.PerformClick(); } };
+            Controls.AddRange(new Control[]
+            {
+                Ui.Text(title, x, 20, 284, 24, new Font("Segoe UI Semibold", 10.5f)), list, box, addButton,
+                Ui.Button("Remove selected", x, 274, 140, async (s, e) =>
+                {
+                    if (list.SelectedItem != null) await Change(remove, (string)list.SelectedItem);
+                }),
+            });
+            return list;
+        }
+
+        async Task<bool> Change(string command, string arg)
+        {
+            Enabled = false;
+            var reply = await Task.Run(() => GuardClient.Send(command, password, arg));
+            var lists = await Task.Run(() => GuardClient.Send("lists", password));
+            Enabled = true;
+            if (lists.Ok) Fill(lists.Text);
+            if (!reply.Ok) Ui.Warn(this, reply.Text);
+            return reply.Ok;
+        }
+
+        async void ChangePassword(object sender, EventArgs e)
+        {
+            var next = PasswordPrompt.Ask(this, "New password (at least " + Password.MinLength + " characters):");
+            if (next == null) return;
+            var again = PasswordPrompt.Ask(this, "New password again:");
+            if (again == null) return;
+            if (next != again) { Ui.Warn(this, "The two new passwords do not match."); return; }
+            Enabled = false;
+            var reply = await Task.Run(() => GuardClient.Send("password", password, next));
+            Enabled = true;
+            if (!reply.Ok) { Ui.Warn(this, reply.Text); return; }
+            password = next;
+            MessageBox.Show(this, "Password changed.", "Content Guard");
+        }
+
+        void Fill(string lists)
+        {
+            var lines = lists.Split('\n');
+            foreach (var (list, prefix) in new[] { (blocked, "block="), (allowed, "allow=") })
+            {
+                list.Items.Clear();
+                list.Items.AddRange(lines.Where(l => l.StartsWith(prefix)).Select(l => l.Substring(prefix.Length)).ToArray());
+            }
         }
     }
 }

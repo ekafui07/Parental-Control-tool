@@ -73,12 +73,19 @@ $code = Run $Setup "--install-silent $right --user-agrees"
 Check 'installs' ($code -eq 0) "code $code $(Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)"
 Check 'service running' ((Get-Service ContentGuard).Status -eq 'Running')
 Check 'starts with Windows' ((Get-CimInstance Win32_Service -Filter "Name='ContentGuard'").StartMode -eq 'Auto')
-Check 'reports on' (WaitFor { (Ask 'status').Text -match '^state=on' }) (Ask 'status').Text
+Check 'reports on' (WaitFor { (Ask 'status').Text -match '^on' }) (Ask 'status').Text
 
 if ($Part -contains 'Blocking') {
 foreach ($s in $filterOnly) { $r = Lookup $s; Check "blocked by filter: $s" ($r -eq '') $r }
 foreach ($s in 'pornhub.com', 'www.xvideos.com') { $r = Lookup $s; Check "blocked by list: $s" ($r -eq '') $r }
-foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com', 'www.reddit.com', 'www.nhs.uk') { Check "still works: $s" ((Lookup $s) -ne '') }
+# A wide sample: tubes, cams, pictures, comics, stories, dating, paid sites, games, forums.
+$sample = 'youjizz.com', 'drtuber.com', 'xhamster.desi', 'xvideos2.com', 'sex.com', 'porn300.com', 'fuq.com', 'porndig.com', 'thumbzilla.com', 'keezmovies.com',
+    'xhamsterlive.com', 'camster.com', 'flirt4free.com', 'jerkmate.com', 'erome.com', 'imagefap.com', 'fapello.com', 'sexstories.com', 'hentaihaven.xxx',
+    'hanime.tv', 'hentai-foundry.com', 'rule34video.com', 'e-hentai.org', 'adultfriendfinder.com', 'ashleymadison.com', 'naughtyamerica.com', 'realitykings.com', 'manyvids.com',
+    'clips4sale.com', 'nutaku.net', 'f95zone.to', 'theporndude.com', 'missav.com', 'javhd.com', 'coomer.su', 'simpcity.su', 'pornzog.com', 'ixxx.com', 'nudevista.com', 'xmoviesforyou.com'
+$through = @($sample | Where-Object { (Lookup $_) -ne '' })
+Check "blocks all $($sample.Count) of a wide sample" ($through.Count -eq 0) "open: $($through -join ' ')"
+foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com', 'www.reddit.com', 'old.reddit.com', 'x.com', 'twitter.com', 'www.youtube.com', 'www.nhs.uk') { Check "still works: $s" ((Lookup $s) -ne '') }
 
 $browsers = @{ Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; Edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" }
 foreach ($b in $browsers.GetEnumerator()) {
@@ -91,8 +98,11 @@ foreach ($b in $browsers.GetEnumerator()) {
 }
 
 if ($Part -contains 'Lists') {
-# Adding is open; loosening needs the password.
-Check 'add a site' (Ask 'block' '' 'https://www.wikipedia.org/wiki/x').Ok
+# Nothing can be seen or changed without the password.
+Check 'status shows no lists' ((Ask 'status').Text -eq 'on') (Ask 'status').Text
+Check 'cannot see lists without password' (-not (Ask 'lists').Ok)
+Check 'cannot add without password' (-not (Ask 'block' '' 'wikipedia.org').Ok -and (Lookup 'wikipedia.org') -ne '')
+Check 'add a site' (Ask 'block' 'correct horse battery' 'https://www.wikipedia.org/wiki/x').Ok
 Check 'added site is blocked' ((Lookup 'wikipedia.org') -eq '')
 Check 'cannot remove without password' (-not (Ask 'unblock' 'nope nope' 'wikipedia.org').Ok)
 Check 'cannot allow without password' (-not (Ask 'allow' '' 'porn.com').Ok)
@@ -102,7 +112,7 @@ Check 'allow with password' (Ask 'allow' 'correct horse battery' 'porn.com').Ok
 Check 'allowed site works' (WaitFor { (Lookup 'porn.com') -ne '' } 20)
 Check 'other sites stay blocked' ((Lookup 'redgifs.com') -eq '')
 Check 'allow can be undone' ((Ask 'disallow' 'correct horse battery' 'porn.com').Ok -and (WaitFor { (Lookup 'porn.com') -eq '' } 20))
-Check 'rejects nonsense' (-not (Ask 'block' '' 'hello world').Ok)
+Check 'rejects nonsense' (-not (Ask 'block' 'correct horse battery' 'hello world').Ok)
 
 }
 
@@ -117,11 +127,11 @@ Check 'blocks again after repair' (WaitFor { (Lookup 'redgifs.com') -eq '' } 20)
 
 # If a network will not let the filter through, the PC must keep its internet.
 New-NetFirewallRule -DisplayName CGTest -Direction Outbound -Action Block -Protocol UDP -RemotePort 53 -RemoteAddress 1.1.1.3, 1.0.0.3 | Out-Null
-Check 'steps aside if filter unreachable' (WaitFor { (Ask 'status').Text -match '^state=paused' } 180) (Ask 'status').Text
+Check 'steps aside if filter unreachable' (WaitFor { (Ask 'status').Text -match '^paused' } 180) (Ask 'status').Text
 Check 'internet works while paused' (WaitFor { (Lookup 'www.python.org') -ne '' } 20)
 Check 'own list blocks while paused' ((Lookup 'pornhub.com') -eq '')
 Remove-NetFirewallRule -DisplayName CGTest
-Check 'filter returns' (WaitFor { (Ask 'status').Text -match '^state=on' } 90) (Ask 'status').Text
+Check 'filter returns' (WaitFor { (Ask 'status').Text -match '^on' } 90) (Ask 'status').Text
 
 }
 
@@ -132,10 +142,10 @@ Check 'settings are locked down' (($who -join ';') -eq 'BUILTIN\Administrators;N
 Check 'password not stored readable' (-not (Select-String -Path "$env:ProgramData\ContentGuard\settings.txt" -Pattern 'horse' -Quiet))
 
 # Reinstalling keeps the password and lists.
-Ask 'block' '' 'keepme.example.com' | Out-Null
+Ask 'block' 'correct horse battery' 'keepme.example.com' | Out-Null
 Check 'reinstall refuses wrong password' ((Run $Setup "--install-silent $wrong --user-agrees") -eq 2)
 Check 'reinstall with password' ((Run $Setup "--install-silent $right --user-agrees") -eq 0) (Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)
-Check 'reinstall keeps list' ((Ask 'status').Text -match 'keepme.example.com')
+Check 'reinstall keeps list' ((Ask 'lists' 'correct horse battery').Text -match 'keepme.example.com')
 
 # Look at the window.
 if ($env:SCREENSHOTS) {
