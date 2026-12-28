@@ -96,7 +96,7 @@ namespace ContentGuard
                 Controls.AddRange(new Control[]
                 {
                     Ui.Text("Type it again:", 290, 186, 250, 24), again, agree,
-                    Ui.Text("It is needed to allow a site or remove the app. Someone trusted can choose it and keep it.", 24, 246, 520, 26),
+                    Ui.Text("Needed to allow a site or remove the app. A trusted person can choose and keep it.", 24, 246, 520, 26),
                 });
         }
 
