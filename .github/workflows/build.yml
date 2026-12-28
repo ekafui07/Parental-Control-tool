@@ -1,0 +1,28 @@
+name: Build and test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests
+      - run: dotnet build src -c Release -o out
+      - run: Copy-Item out/ContentGuard.exe ContentGuardSetup.exe
+      - run: tests/end-to-end.ps1 -Setup "$PWD\ContentGuardSetup.exe"
+        env:
+          SCREENSHOTS: ${{ github.workspace }}\screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ContentGuardSetup
+          path: |
+            ContentGuardSetup.exe
+            screenshots

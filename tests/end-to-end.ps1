@@ -1,0 +1,144 @@
+# Installs the real setup file on a real Windows machine, checks blocking, then removes it.
+# Run as administrator on a machine you do not mind changing:  tests\end-to-end.ps1 ContentGuardSetup.exe
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = 'Stop'
+$failed = 0
+function Check($name, [bool]$ok, $info = '') {
+    if ($ok) { "PASS  $name" } else { "FAIL  $name  $info"; $script:failed++ }
+    if ($env:GITHUB_ACTIONS) { $kind = if ($ok) { 'notice' } else { 'error' }; "::$kind title=$name::$(if ($ok) {'pass'} else {"FAIL $info"})" }
+}
+function Run($exe, $arguments) { (Start-Process $exe $arguments -Wait -PassThru).ExitCode }
+function Lookup($name) {
+    try { ([Net.Dns]::GetHostAddresses($name) | Where-Object { "$_" -notin '0.0.0.0', '::' }) -join ',' } catch { '' }
+}
+function Ask($command, $password = '', $arg = '') {
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'ContentGuard', 'InOut')
+    $pipe.Connect(20000)
+    $w = [IO.BinaryWriter]::new($pipe); $w.Write([string]$command); $w.Write([string]$password); $w.Write([string]$arg); $w.Flush()
+    $r = [IO.BinaryReader]::new($pipe); $ok = $r.ReadBoolean(); $text = $r.ReadString(); $pipe.Dispose()
+    [pscustomobject]@{ Ok = $ok; Text = $text }
+}
+function WaitFor([scriptblock]$test, $seconds = 60) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if (& $test) { return $true }; Start-Sleep 2 }
+    return $false
+}
+function Browse($exe, $url) {
+    $dir = Join-Path $env:TEMP ([guid]::NewGuid()); $out = "$dir.txt"
+    $p = Start-Process $exe "--headless=new --disable-gpu --no-first-run --user-data-dir=`"$dir`" --timeout=20000 --dump-dom $url" -PassThru -RedirectStandardOutput $out -RedirectStandardError "$dir.err"
+    if (-not $p.WaitForExit(60000)) { Stop-Process $p -Force }
+    [string](Get-Content $out -Raw)
+}
+
+$hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+$rules = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
+$chromeKey = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+$installed = "$env:ProgramFiles\Content Guard\ContentGuard.exe"
+$right = "$env:TEMP\right.txt"; $wrong = "$env:TEMP\wrong.txt"; $short = "$env:TEMP\short.txt"
+Set-Content $right 'correct horse battery'; Set-Content $wrong 'not the password'; Set-Content $short 'abc'
+
+# A setting the owner already had must survive an install and uninstall.
+New-Item "$chromeKey\URLBlocklist" -Force | Out-Null
+Set-ItemProperty $chromeKey DnsOverHttpsMode 'automatic'
+Set-ItemProperty "$chromeKey\URLBlocklist" 1 'owner.example'
+$hostsBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($hosts))
+
+# Sites that are NOT in our own list, so only the online filter can block them.
+$filterOnly = 'nudity.testcategory.com', 'porn.com', 'pornpics.com', 'redgifs.com'
+foreach ($s in $filterOnly) { Check "before: $s resolves" ((Lookup $s) -ne '') }
+
+Check 'needs agreement' ((Run $Setup "--install-silent $right") -eq 1)
+Check 'refuses short password' ((Run $Setup "--install-silent $short --user-agrees") -eq 2)
+$code = Run $Setup "--install-silent $right --user-agrees"
+Check 'installs' ($code -eq 0) "code $code $(Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)"
+Check 'service running' ((Get-Service ContentGuard).Status -eq 'Running')
+Check 'starts with Windows' ((Get-CimInstance Win32_Service -Filter "Name='ContentGuard'").StartMode -eq 'Auto')
+Check 'reports on' (WaitFor { (Ask 'status').Text -match '^state=on' }) (Ask 'status').Text
+
+foreach ($s in $filterOnly) { $r = Lookup $s; Check "blocked by filter: $s" ($r -eq '') $r }
+foreach ($s in 'pornhub.com', 'www.xvideos.com') { $r = Lookup $s; Check "blocked by list: $s" ($r -eq '') $r }
+foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com', 'www.reddit.com', 'www.nhs.uk') { Check "still works: $s" ((Lookup $s) -ne '') }
+
+$browsers = @{ Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; Edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" }
+foreach ($b in $browsers.GetEnumerator()) {
+    if (-not (Test-Path $b.Value)) { Check "$($b.Key) present" $false; continue }
+    $page = Browse $b.Value 'https://example.com/'
+    Check "$($b.Key) opens example.com" ($page -match 'Example Domain') $page.Length
+    foreach ($url in 'https://de.pornhub.com/', 'https://www.porn.com/') {
+        $page = Browse $b.Value $url
+        $why = [regex]::Match($page, 'ERR_[A-Z_]+').Value
+        Check "$($b.Key) blocks $url" ($why -ne '') "page length $($page.Length)"
+        "      reason: $why"
+    }
+}
+
+# Adding is open; loosening needs the password.
+Check 'add a site' (Ask 'block' '' 'https://www.wikipedia.org/wiki/x').Ok
+Check 'added site is blocked' ((Lookup 'wikipedia.org') -eq '')
+Check 'cannot remove without password' (-not (Ask 'unblock' 'nope nope' 'wikipedia.org').Ok)
+Check 'cannot allow without password' (-not (Ask 'allow' '' 'porn.com').Ok)
+Check 'remove with password' (Ask 'unblock' 'correct horse battery' 'wikipedia.org').Ok
+Check 'removed site works again' (WaitFor { (Lookup 'wikipedia.org') -ne '' } 20)
+Check 'allow with password' (Ask 'allow' 'correct horse battery' 'porn.com').Ok
+Check 'allowed site works' (WaitFor { (Lookup 'porn.com') -ne '' } 20)
+Check 'other sites stay blocked' ((Lookup 'redgifs.com') -eq '')
+Check 'allow can be undone' ((Ask 'disallow' 'correct horse battery' 'porn.com').Ok -and (WaitFor { (Lookup 'porn.com') -eq '' } 20))
+Check 'rejects nonsense' (-not (Ask 'block' '' 'hello world').Ok)
+
+# Protection comes back by itself.
+Set-Content $hosts '127.0.0.1 localhost'
+Remove-Item "$rules\*" -Recurse -Force
+Set-ItemProperty $chromeKey DnsOverHttpsMode 'secure'
+Check 'repairs itself' (WaitFor { (Get-Content $hosts -Raw) -match 'pornhub' -and (Test-Path "$rules\*") -and (Get-ItemProperty $chromeKey).DnsOverHttpsMode -eq 'off' } 60)
+Check 'blocks again after repair' (WaitFor { (Lookup 'redgifs.com') -eq '' } 20)
+[IO.File]::WriteAllBytes($hosts, [Convert]::FromBase64String($hostsBefore))
+
+# If a network will not let the filter through, the PC must keep its internet.
+New-NetFirewallRule -DisplayName CGTest -Direction Outbound -Action Block -Protocol UDP -RemotePort 53 -RemoteAddress 1.1.1.3, 1.0.0.3 | Out-Null
+Check 'steps aside if filter unreachable' (WaitFor { (Ask 'status').Text -match '^state=paused' } 180) (Ask 'status').Text
+Check 'internet works while paused' (WaitFor { (Lookup 'www.python.org') -ne '' } 20)
+Check 'own list blocks while paused' ((Lookup 'pornhub.com') -eq '')
+Remove-NetFirewallRule -DisplayName CGTest
+Check 'filter returns' (WaitFor { (Ask 'status').Text -match '^state=on' } 90) (Ask 'status').Text
+
+# Settings are private to administrators.
+$who = (Get-Acl "$env:ProgramData\ContentGuard").Access.IdentityReference.Value | Sort-Object -Unique
+Check 'settings are locked down' (($who -join ';') -eq 'BUILTIN\Administrators;NT AUTHORITY\SYSTEM') ($who -join ';')
+Check 'password not stored readable' (-not (Select-String -Path "$env:ProgramData\ContentGuard\settings.txt" -Pattern 'horse' -Quiet))
+
+# Reinstalling keeps the password and lists.
+Ask 'block' '' 'keepme.example.com' | Out-Null
+Check 'reinstall refuses wrong password' ((Run $Setup "--install-silent $wrong --user-agrees") -eq 2)
+Check 'reinstall with password' ((Run $Setup "--install-silent $right --user-agrees") -eq 0) (Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)
+Check 'reinstall keeps list' ((Ask 'status').Text -match 'keepme.example.com')
+
+# Look at the window.
+if ($env:SCREENSHOTS) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    New-Item $env:SCREENSHOTS -ItemType Directory -Force | Out-Null
+    foreach ($shot in @{ app = $installed; setup = $Setup }.GetEnumerator()) {
+        $p = Start-Process $shot.Value $(if ($shot.Key -eq 'setup') { '--setup' } else { ' ' }) -PassThru; Start-Sleep 12
+        $size = [Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = [Drawing.Bitmap]::new($size.Width, $size.Height)
+        [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+        $bmp.Save("$env:SCREENSHOTS\$($shot.Key).png"); Stop-Process $p -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Uninstall puts everything back.
+Check 'uninstall refuses wrong password' ((Run $installed "--uninstall-silent $wrong") -eq 2)
+Check 'still protected' ((Get-Service ContentGuard).Status -eq 'Running')
+Check 'uninstalls' ((Run $installed "--uninstall-silent $right") -eq 0) (Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)
+Start-Sleep 8
+Check 'service gone' (-not (Get-Service ContentGuard -ErrorAction SilentlyContinue))
+Check 'files gone' (-not (Test-Path "$env:ProgramFiles\Content Guard") -and -not (Test-Path "$env:ProgramData\ContentGuard"))
+Check 'hosts file identical to before' ([Convert]::ToBase64String([IO.File]::ReadAllBytes($hosts)) -eq $hostsBefore)
+Check 'name rules gone' (-not (Test-Path "$rules\*"))
+$list = Get-Item "$chromeKey\URLBlocklist"
+Check 'owner browser settings kept' ((Get-ItemProperty $chromeKey).DnsOverHttpsMode -eq 'automatic' -and ($list.GetValueNames() -join ',') -eq '1' -and $list.GetValue('1') -eq 'owner.example') ($list.GetValueNames() -join ',')
+Check 'no Firefox or Brave leftovers' (-not (Test-Path 'HKLM:\SOFTWARE\Policies\Mozilla') -and -not (Test-Path 'HKLM:\SOFTWARE\Policies\BraveSoftware'))
+Check 'not listed in Windows Settings' (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ContentGuard'))
+Check 'unfiltered again' (WaitFor { (Lookup 'redgifs.com') -ne '' } 20)
+
+"$failed failed"
+exit [int]($failed -gt 0)
