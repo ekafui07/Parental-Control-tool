@@ -5,24 +5,41 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - run: dotnet test tests
+  windows:
+    name: ${{ matrix.os }} ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [Blocking, Lists, Recovery, Removal]
+        os: [windows-latest]
+        include:
+          - { os: windows-11-arm, part: Blocking }
+          - { os: windows-11-arm, part: Removal }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
       - run: dotnet build src -c Release -o out
       - run: Copy-Item out/ContentGuard.exe ContentGuardSetup.exe
-      - run: tests/end-to-end.ps1 -Setup "$PWD\ContentGuardSetup.exe"
+      - run: tests/end-to-end.ps1 -Setup "$PWD\ContentGuardSetup.exe" -Part ${{ matrix.part }}
         env:
           SCREENSHOTS: ${{ github.workspace }}\screenshots
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/upload-artifact@v5
+        if: always() && matrix.part == 'Removal'
         with:
-          name: ContentGuardSetup
+          name: ContentGuardSetup-${{ matrix.os }}
           path: |
             ContentGuardSetup.exe
             screenshots

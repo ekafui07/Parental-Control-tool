@@ -1,11 +1,16 @@
 # Installs the real setup file on a real Windows machine, checks blocking, then removes it.
 # Run as administrator on a machine you do not mind changing:  tests\end-to-end.ps1 ContentGuardSetup.exe
-param([Parameter(Mandatory)][string]$Setup)
+# Parts are independent, so they can run at the same time on separate machines.
+param([Parameter(Mandatory)][string]$Setup,
+      [ValidateSet('Blocking', 'Lists', 'Recovery', 'Removal')][string[]]$Part = @('Blocking', 'Lists', 'Recovery', 'Removal'))
 $ErrorActionPreference = 'Stop'
-$failed = 0
+$results = [Collections.Generic.List[string]]::new()
 function Check($name, [bool]$ok, $info = '') {
-    if ($ok) { "PASS  $name" } else { "FAIL  $name  $info"; $script:failed++ }
-    if ($env:GITHUB_ACTIONS) { $kind = if ($ok) { 'notice' } else { 'error' }; "::$kind title=$name::$(if ($ok) {'pass'} else {"FAIL $info"})" }
+    $results.Add($(if ($ok) { "PASS  $name" } else { "FAIL  $name  [$info]" })); $results[-1]
+}
+trap {
+    if ($env:GITHUB_ACTIONS) { "::error title=Crashed::$_ at line $($_.InvocationInfo.ScriptLineNumber)%0A$($results -join '%0A')" }
+    break
 }
 function Run($exe, $arguments) { (Start-Process $exe $arguments -Wait -PassThru).ExitCode }
 function Lookup($name) {
@@ -23,11 +28,24 @@ function WaitFor([scriptblock]$test, $seconds = 60) {
     while ((Get-Date) -lt $end) { if (& $test) { return $true }; Start-Sleep 2 }
     return $false
 }
-function Browse($exe, $url) {
-    $dir = Join-Path $env:TEMP ([guid]::NewGuid()); $out = "$dir.txt"
-    $p = Start-Process $exe "--headless=new --disable-gpu --no-first-run --user-data-dir=`"$dir`" --timeout=20000 --dump-dom $url" -PassThru -RedirectStandardOutput $out -RedirectStandardError "$dir.err"
-    if (-not $p.WaitForExit(60000)) { Stop-Process $p -Force }
-    [string](Get-Content $out -Raw)
+# Opens each address in a real browser and returns the browser's own error, or '' if the page loaded.
+function Browse($exe, [string[]]$urls) {
+    $p = Start-Process $exe "--headless=new --disable-gpu --no-first-run --remote-debugging-port=9333 --user-data-dir=`"$env:TEMP\$([guid]::NewGuid())`" about:blank" -PassThru
+    $tab = $null
+    $null = WaitFor { try { $script:tab = @(Invoke-RestMethod http://127.0.0.1:9333/json/list | ForEach-Object { $_ } | Where-Object type -eq 'page')[0] } catch {}; $script:tab } 30
+    $ws = [Net.WebSockets.ClientWebSocket]::new(); $none = [Threading.CancellationToken]::None
+    $ws.ConnectAsync($script:tab.webSocketDebuggerUrl, $none).Wait()
+    $id = 0
+    foreach ($url in $urls) {
+        $id++
+        $msg = [Text.Encoding]::UTF8.GetBytes((@{ id = $id; method = 'Page.navigate'; params = @{ url = $url } } | ConvertTo-Json -Compress))
+        $ws.SendAsync($msg, 'Text', $true, $none).Wait()
+        $buffer = [byte[]]::new(65536); $read = $ws.ReceiveAsync($buffer, $none)
+        if (-not $read.Wait(30000)) { throw "$exe did not answer for $url" }
+        $reply = [Text.Encoding]::UTF8.GetString($buffer, 0, $read.Result.Count) | ConvertFrom-Json
+        [pscustomobject]@{ Url = $url; Error = [string]$reply.result.errorText }
+    }
+    $ws.Dispose(); Stop-Process $p -Force; $script:tab = $null; Start-Sleep 2
 }
 
 $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -47,14 +65,17 @@ $hostsBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($hosts))
 $filterOnly = 'nudity.testcategory.com', 'porn.com', 'pornpics.com', 'redgifs.com'
 foreach ($s in $filterOnly) { Check "before: $s resolves" ((Lookup $s) -ne '') }
 
+if ($Part -contains 'Blocking') {
 Check 'needs agreement' ((Run $Setup "--install-silent $right") -eq 1)
 Check 'refuses short password' ((Run $Setup "--install-silent $short --user-agrees") -eq 2)
+}
 $code = Run $Setup "--install-silent $right --user-agrees"
 Check 'installs' ($code -eq 0) "code $code $(Get-Content "$right.error.txt" -Raw -ErrorAction SilentlyContinue)"
 Check 'service running' ((Get-Service ContentGuard).Status -eq 'Running')
 Check 'starts with Windows' ((Get-CimInstance Win32_Service -Filter "Name='ContentGuard'").StartMode -eq 'Auto')
 Check 'reports on' (WaitFor { (Ask 'status').Text -match '^state=on' }) (Ask 'status').Text
 
+if ($Part -contains 'Blocking') {
 foreach ($s in $filterOnly) { $r = Lookup $s; Check "blocked by filter: $s" ($r -eq '') $r }
 foreach ($s in 'pornhub.com', 'www.xvideos.com') { $r = Lookup $s; Check "blocked by list: $s" ($r -eq '') $r }
 foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com', 'www.reddit.com', 'www.nhs.uk') { Check "still works: $s" ((Lookup $s) -ne '') }
@@ -62,16 +83,14 @@ foreach ($s in 'example.com', 'www.google.com', 'github.com', 'www.microsoft.com
 $browsers = @{ Chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; Edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" }
 foreach ($b in $browsers.GetEnumerator()) {
     if (-not (Test-Path $b.Value)) { Check "$($b.Key) present" $false; continue }
-    $page = Browse $b.Value 'https://example.com/'
-    Check "$($b.Key) opens example.com" ($page -match 'Example Domain') $page.Length
-    foreach ($url in 'https://de.pornhub.com/', 'https://www.porn.com/') {
-        $page = Browse $b.Value $url
-        $why = [regex]::Match($page, 'ERR_[A-Z_]+').Value
-        Check "$($b.Key) blocks $url" ($why -ne '') "page length $($page.Length)"
-        "      reason: $why"
+    foreach ($r in Browse $b.Value 'https://example.com/', 'https://de.pornhub.com/', 'https://www.porn.com/', 'https://www.bing.com/images/search?q=cat') {
+        $open = $r.Url -match 'example' -or ($b.Key -eq 'Edge' -and $r.Url -match 'bing') # Edge locks Bing safe search instead
+        Check "$($b.Key) $(if ($open) { 'opens' } else { 'blocks' }) $($r.Url) $($r.Error)" (($r.Error -eq '') -eq $open)
     }
 }
+}
 
+if ($Part -contains 'Lists') {
 # Adding is open; loosening needs the password.
 Check 'add a site' (Ask 'block' '' 'https://www.wikipedia.org/wiki/x').Ok
 Check 'added site is blocked' ((Lookup 'wikipedia.org') -eq '')
@@ -85,6 +104,9 @@ Check 'other sites stay blocked' ((Lookup 'redgifs.com') -eq '')
 Check 'allow can be undone' ((Ask 'disallow' 'correct horse battery' 'porn.com').Ok -and (WaitFor { (Lookup 'porn.com') -eq '' } 20))
 Check 'rejects nonsense' (-not (Ask 'block' '' 'hello world').Ok)
 
+}
+
+if ($Part -contains 'Recovery') {
 # Protection comes back by itself.
 Set-Content $hosts '127.0.0.1 localhost'
 Remove-Item "$rules\*" -Recurse -Force
@@ -101,6 +123,9 @@ Check 'own list blocks while paused' ((Lookup 'pornhub.com') -eq '')
 Remove-NetFirewallRule -DisplayName CGTest
 Check 'filter returns' (WaitFor { (Ask 'status').Text -match '^state=on' } 90) (Ask 'status').Text
 
+}
+
+if ($Part -contains 'Removal') {
 # Settings are private to administrators.
 $who = (Get-Acl "$env:ProgramData\ContentGuard").Access.IdentityReference.Value | Sort-Object -Unique
 Check 'settings are locked down' (($who -join ';') -eq 'BUILTIN\Administrators;NT AUTHORITY\SYSTEM') ($who -join ';')
@@ -140,5 +165,9 @@ Check 'no Firefox or Brave leftovers' (-not (Test-Path 'HKLM:\SOFTWARE\Policies\
 Check 'not listed in Windows Settings' (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ContentGuard'))
 Check 'unfiltered again' (WaitFor { (Lookup 'redgifs.com') -ne '' } 20)
 
-"$failed failed"
-exit [int]($failed -gt 0)
+}
+
+$failed = @($results | Where-Object { $_ -like 'FAIL*' })
+if ($env:GITHUB_ACTIONS) { "::$(if ($failed) { 'error' } else { 'notice' }) title=$Part $($failed.Count) of $($results.Count) failed::$($results -join '%0A')" }
+"$($failed.Count) of $($results.Count) failed"
+exit [int]($failed.Count -gt 0)
